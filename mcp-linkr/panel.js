@@ -5,15 +5,35 @@ import { readFile } from 'node:fs/promises';
 import { PANEL_URI } from './tools.js';
 import { SettingsError } from './settings.js';
 
+/** What a panel page may call: the panel itself, human input, the newest frame, and a capture. */
+const PANEL_TOOLS = new Set(['linkr_panel', 'linkr_panel_input', 'linkr_panel_frame', 'linkr_computer_use']);
+
+/** A JSON request body, or null when it is too large and undefined when it is not JSON. */
+async function readJsonBody(req, limit) {
+  let size = 0;
+  const chunks = [];
+  for await (const chunk of req) {
+    size += chunk.length;
+    if (size > limit) return null;
+    chunks.push(chunk);
+  }
+  try {
+    return JSON.parse(Buffer.concat(chunks).toString('utf8'));
+  } catch {
+    return undefined;
+  }
+}
+
 export const PANEL_RESOURCE = { uri: PANEL_URI, name: 'linkr-screen', title: 'Linkr 被控机画面', mimeType: 'text/html;profile=mcp-app' };
 
-export function createPanelBridge(tools, { changeSettings = task => task(new AbortController().signal) } = {}) {
+export function createPanelBridge(tools, { changeSettings = task => task(new AbortController().signal), callTool = null } = {}) {
   const token = randomBytes(32).toString('hex');
   const writeToken = randomBytes(32).toString('hex');
   const streams = new Set();
   let server;
   let starting;
   let origin;
+  let port;
   let closed = false;
   const json = (res, status, body) => {
     res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
@@ -61,7 +81,9 @@ export function createPanelBridge(tools, { changeSettings = task => task(new Abo
         const parts = url.pathname.split('/');
         const supplied = Buffer.from(parts[1] ?? '');
         const expected = Buffer.from(token);
-        if (req.headers.host !== origin?.slice(7) || supplied.length !== expected.length || !timingSafeEqual(supplied, expected)) {
+        // Only the loopback origin and its localhost alias: any other Host is a rebound name.
+        const hosts = origin ? [origin.slice(7), 'localhost:' + port] : [];
+        if (!hosts.includes(req.headers.host) || supplied.length !== expected.length || !timingSafeEqual(supplied, expected)) {
           json(res, 403, { error: 'invalid panel capability' }); return;
         }
         // Separate write capability is sent only in App _meta and a request header, never an image URL.
@@ -102,6 +124,33 @@ export function createPanelBridge(tools, { changeSettings = task => task(new Abo
           } finally { end(); }
           return;
         }
+        if (req.method === 'POST' && parts[2] === 'rpc') {
+          // The panel page only: a browser page of this very origin. A cross-site page and any
+          // client that is not a browser (no Sec-Fetch-Site) are refused, so the read URL alone
+          // never becomes a way to drive the device or change its login.
+          if (req.headers['sec-fetch-site'] !== 'same-origin' || typeof callTool !== 'function') {
+            json(res, 403, { ok: false, error: '面板控制只对当前面板页面开放。' }); return;
+          }
+          const body = await readJsonBody(req, 65536);
+          if (body === null) { json(res, 413, { ok: false, error: '面板请求过长。' }); return; }
+          if (body === undefined || typeof body !== 'object' || body.method !== 'tools/call') {
+            json(res, 400, { ok: false, error: 'unsupported panel request' }); return;
+          }
+          const name = typeof body.params?.name === 'string' ? body.params.name : '';
+          const args = body.params?.arguments ?? {};
+          if (!PANEL_TOOLS.has(name) || (name === 'linkr_computer_use' && args.action !== 'capture')) {
+            json(res, 400, { ok: false, error: 'this tool is not available to the panel' }); return;
+          }
+          try {
+            const result = await callTool(name, args);
+            // The page's own origin, so its picture and settings calls stay same-origin.
+            const meta = result._meta ? { linkr: { ...result._meta.linkr, previewUrl: `http://${req.headers.host}/${token}/` } } : undefined;
+            json(res, 200, { ...result, ...(meta ? { _meta: meta } : {}) });
+          } catch (error) {
+            json(res, 500, { ok: false, error: error instanceof Error ? error.message : String(error) });
+          }
+          return;
+        }
         if (req.method !== 'GET') { json(res, 405, { error: 'read-only endpoint' }); return; }
         if (parts[2] === 'status.json') {
           const frame = tools.latest();
@@ -113,21 +162,35 @@ export function createPanelBridge(tools, { changeSettings = task => task(new Abo
           const frame = tools.latest();
           if (!frame || !tools.panelState().state.connected) { json(res, 409, { error: 'no live frame' }); return; }
           res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Cache-Control': 'no-store' }); res.end(frame.jpeg);
+        } else if (parts[2] === '' || parts[2] === 'index.html') {
+          // A plain browser page for harnesses without an MCP App host: the same panel, driven
+          // by this bridge instead of a host (see panel/standalone-host.js).
+          res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+          res.end(await page());
         } else json(res, 404, { error: 'not found' });
       }
       await new Promise((resolve, reject) => {
         server.once('error', reject);
         server.listen(0, '127.0.0.1', resolve);
       });
-      origin = `http://127.0.0.1:${server.address().port}`;
+      port = server.address().port;
+      origin = `http://127.0.0.1:${port}`;
       server.unref();
     })().finally(() => { starting = null; });
     return starting;
   }
   async function metadata() {
     await start();
-    return { linkr: { previewUrl: `${origin}/${token}/`, settingsToken: writeToken, transport: 'loopback-mjpeg' } };
+    return { linkr: { previewUrl: `${origin}/${token}/`, browserUrl: `http://localhost:${port}/${token}/`, settingsToken: writeToken, transport: 'loopback-mjpeg' } };
   }
+  /** The panel as a standalone page: the host shim runs before the panel's own script. */
+  async function page() {
+    const [html, script, css, host] = await Promise.all(
+      ['index.html', 'app.js', 'style.css', 'standalone-host.js'].map(name => readFile(new URL(`./panel/${name}`, import.meta.url), 'utf8')),
+    );
+    return html.replace('/* LINKR_STYLE */', () => css).replace('/* LINKR_SCRIPT */', () => `${host}\n${script}`);
+  }
+
   async function resource() {
     await start();
     const [html, script, css] = await Promise.all(['index.html', 'app.js', 'style.css'].map(name => readFile(new URL(`./panel/${name}`, import.meta.url), 'utf8')));

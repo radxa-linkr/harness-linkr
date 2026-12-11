@@ -142,6 +142,8 @@ async function main() {
     LINKR_STREAM_FPS: 10,
     LINKR_SAVE_DIR: SAVE_DIR,
     LINKR_STATE_DIR: STATE_DIR,
+    // Never read this machine's saved device configuration (~/.linkr/config.json).
+    LINKR_CONFIG_FILE: join(SAVE_DIR, 'no-such-config.json'),
     LINKR_INLINE_IMAGES: '1',
     LINKR_IDLE_STOP_MS: '60000',
   };

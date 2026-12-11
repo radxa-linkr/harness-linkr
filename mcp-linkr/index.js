@@ -51,6 +51,28 @@ function failure(id, code, message) {
   send({ jsonrpc: '2.0', id, error: { code, message } });
 }
 
+/** One machine-readable line for a harness panel: the read-only panel URL and the session state. */
+function panelLine(value, meta) {
+  const state = value && value.state ? value.state : {};
+  const device = state.device ? state.device.deviceName : '';
+  const payload = {
+    url: meta.linkr.browserUrl,
+    connected: state.connected === true,
+    stopped: Boolean(value && value.stopped),
+    configured: state.configured === true,
+    authenticated: Boolean(value && value.authenticated),
+    device: typeof device === 'string' ? device : '',
+    origin: typeof state.origin === 'string' ? state.origin : '',
+    codec: typeof state.codec === 'string' ? state.codec : '',
+    width: Number(state.width) || 0,
+    height: Number(state.height) || 0,
+    fps: Number(state.fps) || 0,
+    control: typeof value?.controlViewId === 'string' ? value.controlViewId : '',
+    error: typeof state.error === 'string' ? state.error : '',
+  };
+  return 'linkr-panel: ' + JSON.stringify(payload);
+}
+
 function parseLine(line) {
   try {
     return { ok: true, value: JSON.parse(line) };
@@ -87,7 +109,46 @@ async function main() {
     requests.set(id, controller);
     try { return await serialise(() => { controller.signal.throwIfAborted(); return task(controller.signal); }); }
     finally { requests.delete(id); }
-  } });
+  }, callTool: (name, args) => runToolCall(name, args, Symbol('panel-page')) });
+
+  /**
+   * One tool call with the same rules for every caller: the stdio client and the panel page.
+   * Passive calls (a status read, a frame read) skip the device queue; a stop or a takeover
+   * interrupts whatever input is in flight. `key` is what a cancellation and a settings change
+   * look up, so a stdio call passes its request id.
+   */
+  async function runToolCall(name, args, key) {
+    if (closing) throw new Error('server is shutting down');
+    const action = args?.action ?? 'open';
+    if (tools.isConfiguring() && (['linkr_computer_use', 'linkr_panel_input'].includes(name) || (name === 'linkr_panel' && ['start', 'take_control'].includes(action)))) {
+      return { isError: true, content: [{ type: 'text', text: 'device login settings are changing; wait for completion and capture the new host before sending input' }] };
+    }
+    if (name === 'linkr_panel' && ['stop', 'take_control', 'release_control'].includes(action)) {
+      for (const controller of requests.values()) controller.abort(new Error('input interrupted by the person in the Linkr panel'));
+    }
+    const controller = new AbortController();
+    requests.set(key, controller);
+    try {
+      const task = async () => {
+        controller.signal.throwIfAborted();
+        if (name === 'linkr_panel_frame') return tools.preview();
+        if (name === 'linkr_panel' && action === 'open') return tools.panelOpen();
+        if (name === 'linkr_panel' && action === 'heartbeat') return tools.heartbeat(args.viewId);
+        return tools.callTool(name, args ?? {}, { signal: controller.signal });
+      };
+      const passive = name === 'linkr_panel_frame' || (name === 'linkr_panel' && ['open', 'heartbeat'].includes(action));
+      const result = await (passive ? task() : serialise(task));
+      const meta = name === 'linkr_panel' ? await panel.metadata() : undefined;
+      // A harness panel reads its state from the result text; MCP App hosts read `_meta`.
+      const content = config.panelUrl && meta && !result.isError
+        ? [...result.content, { type: 'text', text: panelLine(result.value, meta) }]
+        : result.content;
+      return { content, structuredContent: result.value,
+        ...(meta ? { _meta: meta } : {}), ...(result.isError ? { isError: true } : {}) };
+    } finally {
+      requests.delete(key);
+    }
+  }
 
   async function dispatch(message) {
     const id = message.id ?? null;
@@ -114,29 +175,11 @@ async function main() {
     if (method === 'tools/call') {
       const name = typeof params?.name === 'string' ? params.name : '';
       if (name === '') return failure(id, -32602, 'tools/call needs a tool name');
-      if (closing) return failure(id, -32603, 'server is shutting down');
-      if (tools.isConfiguring() && (['linkr_computer_use', 'linkr_panel_input'].includes(name) || (name === 'linkr_panel' && ['start', 'take_control'].includes(params.arguments?.action)))) {
-        return success(id, { isError: true, content: [{ type: 'text', text: 'device login settings are changing; wait for completion and capture the new host before sending input' }] });
-      }
-      if (name === 'linkr_panel' && ['stop', 'take_control', 'release_control'].includes(params.arguments?.action)) {
-        for (const controller of requests.values()) controller.abort(new Error('input interrupted by the person in the Linkr panel'));
-      }
-      const controller = new AbortController();
-      requests.set(id, controller);
       try {
-        const task = async () => {
-          controller.signal.throwIfAborted();
-          if (name === 'linkr_panel_frame') return tools.preview();
-          if (name === 'linkr_panel' && (params.arguments?.action ?? 'open') === 'open') return tools.panelOpen();
-          if (name === 'linkr_panel' && params.arguments?.action === 'heartbeat') return tools.heartbeat(params.arguments.viewId);
-          return tools.callTool(name, params?.arguments ?? {}, { signal: controller.signal });
-        };
-        const passive = name === 'linkr_panel_frame' || (name === 'linkr_panel' && ['open', 'heartbeat'].includes(params.arguments?.action ?? 'open'));
-        const result = await (passive ? task() : serialise(task));
-        const meta = name === 'linkr_panel' ? await panel.metadata() : undefined;
-        return success(id, { content: result.content, structuredContent: result.value,
-          ...(meta ? { _meta: meta } : {}), ...(result.isError ? { isError: true } : {}) });
-      } finally { requests.delete(id); }
+        return success(id, await runToolCall(name, params?.arguments ?? {}, id));
+      } catch (error) {
+        return failure(id, -32603, sentenceOf(error));
+      }
     }
     if (method === 'resources/list') return success(id, { resources: [PANEL_RESOURCE] });
     if (method === 'resources/read') {

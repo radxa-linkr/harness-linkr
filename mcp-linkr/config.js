@@ -113,6 +113,8 @@ export function readConfig(env = process.env) {
     inlineImages: flag(env, 'LINKR_INLINE_IMAGES', true),
     /** Largest inline image, base64 payload bytes. */
     inlineMaxBytes: number(env, 'LINKR_INLINE_MAX_BYTES', 4 * 1024 * 1024),
+    /** Append the read-only panel URL and the session state to linkr_panel results (harness panels). */
+    panelUrl: flag(env, 'LINKR_PANEL_URL', false),
     /** Trace MCP frames to stderr when debugging a harness integration. */
     debug: flag(env, 'LINKR_MCP_DEBUG', false),
     /** Append the same trace to this file (lets a harness's client be observed). */

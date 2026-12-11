@@ -37,6 +37,9 @@
     clipboardProbeAt = 0,
     clipboardBusy = false;
   let guideDismissed = false;
+  // A Mini App page has no settings capability: the device login stays with the browser panel.
+  const noSettings = window.__LINKR_NO_SETTINGS__ === true;
+  const SETTINGS_HINT = '设备登录请在浏览器面板或 ~/.linkr/config.json 中配置。';
   try {
     guideDismissed = localStorage.getItem('linkr-guide-dismissed') === '1';
   } catch {
@@ -143,7 +146,7 @@
     const url = result?._meta?.linkr?.previewUrl;
     if (
       typeof url === 'string' &&
-      /^http:\/\/127\.0\.0\.1:\d+\/[a-f0-9]{64}\/$/.test(url)
+      /^http:\/\/(?:127\.0\.0\.1|localhost):\d+\/[a-f0-9]{64}\/$/.test(url)
     )
       previewUrl = url;
     const token = result?._meta?.linkr?.settingsToken;
@@ -219,6 +222,10 @@
     fillSettings();
   }
   async function openSettings() {
+    if (noSettings) {
+      fail(new Error(SETTINGS_HINT));
+      return;
+    }
     settingsOpen = true;
     $('settings-error').hidden = true;
     render();
@@ -296,6 +303,7 @@
       ? '设备设置'
       : '登录 Linkr';
     $('settings').disabled = !ready || busy || saving;
+    $('settings').hidden = noSettings;
     $('save-settings').textContent = saving
       ? '正在登录…'
       : settingsInfo?.passwordSaved
@@ -592,6 +600,34 @@
       y: event.clientY,
     };
   };
+  // A press that did not become a drag is a click — but a second press at the same place within
+  // a moment is one double click, so the single click waits for its partner (as the DSH panel does).
+  const CLICK_MS = 220;
+  let pendingClick = null;
+  function commitClick(coordinate, right) {
+    const prior = pendingClick;
+    pendingClick = null;
+    if (prior !== null) {
+      clearTimeout(prior.timer);
+      const near =
+        Math.abs(prior.coordinate[0] - coordinate[0]) <= 6 &&
+        Math.abs(prior.coordinate[1] - coordinate[1]) <= 6;
+      if (near && prior.right === right) {
+        void sendInput({ action: 'double_click', coordinate });
+        return;
+      }
+      void sendInput({
+        action: prior.right ? 'right_click' : 'click',
+        coordinate: prior.coordinate,
+      });
+    }
+    const timer = setTimeout(() => {
+      pendingClick = null;
+      void sendInput({ action: right ? 'right_click' : 'click', coordinate });
+    }, CLICK_MS);
+    pendingClick = { timer, coordinate, right };
+  }
+
   $('screen').onpointerup = (event) => {
     const down = pointerDown;
     pointerDown = null;
@@ -606,11 +642,7 @@
         to_coordinate: coordinate,
         button: down.button === 2 ? 'right' : 'left',
       });
-    else
-      void sendInput({
-        action: down.button === 2 ? 'right_click' : 'click',
-        coordinate,
-      });
+    else commitClick(coordinate, down.button === 2);
   };
   $('screen').onpointercancel = () => {
     pointerDown = null;
@@ -721,6 +753,8 @@
     clearTimeout(timer);
     clearInterval(heartbeat);
     clearTimeout(wheelTimer);
+    clearTimeout(pendingClick?.timer);
+    pendingClick = null;
     $('picture').removeAttribute('src');
     pointerDown = null;
     if (controlling())
@@ -792,9 +826,10 @@
       try {
         await loadSettings();
         if (
-          !settingsInfo.passwordSaved ||
-          !settingsInfo.baseUrl ||
-          !settingsInfo.username
+          !noSettings &&
+          (!settingsInfo.passwordSaved ||
+            !settingsInfo.baseUrl ||
+            !settingsInfo.username)
         )
           settingsOpen = true;
       } catch {
