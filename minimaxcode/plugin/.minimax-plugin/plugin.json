@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "name": "linkr",
+  "displayName": "Linkr KVM",
+  "version": "0.1.0",
+  "description": "给 Agent 一台真实电脑的眼睛和手：通过 Linkr KVM 设备截屏、点击、输入，并在侧栏打开被控机的实时画面。",
+  "author": "harness-linkr",
+  "icon": "icon.png",
+  "category": "Productivity",
+  "exampleQueries": [
+    "截一张被控机画面，看看屏幕上是什么",
+    "在被控的那台电脑上打开终端并输入命令",
+    "连接 Linkr 并打开实时画面"
+  ],
+  "apps": [],
+  "mcpServers": [
+    "linkr.mcp.json"
+  ],
+  "skills": [
+    "skills/linkr-control/SKILL.md"
+  ],
+  "hooks": [
+    "hooks/hooks.json"
+  ]
+}

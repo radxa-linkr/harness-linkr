@@ -28,6 +28,8 @@ const SUITES = [
   { name: 'OpenCode native plugin smoke', cwd: ROOT, command: process.execPath, args: ['scripts/opencode-plugin-smoke.mjs'] },
   { name: 'OpenCode panel smoke', cwd: ROOT, command: process.execPath, args: ['scripts/opencode-panel-smoke.mjs'] },
   { name: 'OpenCode desktop GUI smoke', cwd: ROOT, command: process.execPath, args: ['scripts/opencode-gui-smoke.mjs'] },
+  { name: 'MiniMax Code plugin smoke', cwd: ROOT, command: process.execPath, args: ['scripts/minimax-plugin-smoke.mjs'] },
+  { name: 'MiniMax Code Mini App package', cwd: ROOT, command: process.execPath, args: ['scripts/sync-minimax-miniapp.mjs'] },
   // Skips (exit 0) when @modelcontextprotocol/sdk is not installed; see docs/MCP-COMPLIANCE.md.
   { name: 'official MCP SDK compliance', cwd: ROOT, command: process.execPath, args: ['scripts/mcp-compliance.mjs'] },
 ];

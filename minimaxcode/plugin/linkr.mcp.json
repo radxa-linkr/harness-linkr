@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "mcpServers": {
+    "linkr": {
+      "type": "stdio",
+      "command": "node",
+      "args": [
+        "./server/mcp-linkr/index.js"
+      ],
+      "env": {
+        "LINKR_PANEL_URL": "1"
+      },
+      "description": "Linkr KVM computer use: capture and control a remote machine",
+      "timeout": 30000
+    }
+  }
+}

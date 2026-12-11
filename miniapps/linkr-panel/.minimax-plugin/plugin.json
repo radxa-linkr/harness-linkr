@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "name": "linkr-panel",
+  "displayName": "Linkr 面板",
+  "version": "1.0.0",
+  "description": "在会话右侧面板里查看并操作 Linkr KVM 设备后面的被控机：实时画面、连接与断开、人工接管、截图和最近活动。",
+  "author": "harness-linkr",
+  "icon": "icon.png",
+  "category": "Productivity",
+  "exampleQueries": [
+    "打开 Linkr 面板，连接被控机并截图",
+    "在 Linkr 面板里接管被控机，帮我点一下登录按钮"
+  ],
+  "apps": [],
+  "mcpServers": [],
+  "skills": []
+}

@@ -271,13 +271,23 @@ async function checkHarnesses() {
 
   // MiniMaxCode: no `mcp list` command (0.7.x); only its files can be checked.
   {
-    const userFile = process.env.MINIMAX_DATA_DIR
-      ? join(process.env.MINIMAX_DATA_DIR, 'mcp.json')
-      : join(homedir(), '.minimax', 'mcp.json');
+    const dataDir = process.env.MINIMAX_DATA_DIR || join(homedir(), '.minimax');
+    const userFile = join(dataDir, 'mcp.json');
     const projectFile = join(process.cwd(), '.mcp.json');
-    if (await exists(userFile)) add('PASS', 'minimaxcode', `user config ${userFile}`);
+    const pluginDir = join(dataDir, 'plugins', 'linkr');
+    const installed = (await exists(join(pluginDir, '.minimax-plugin', 'plugin.json')))
+      && (await exists(join(pluginDir, 'server', 'mcp-linkr', 'index.js')));
+    if (installed) {
+      add('PASS', 'minimaxcode', `plugin package ${pluginDir}`);
+      // The bundled server takes no environment: it reads the device login from this file.
+      const deviceConfig = join(homedir(), '.linkr', 'config.json');
+      if (!(await exists(deviceConfig))) {
+        add('WARN', 'minimaxcode', `plugin installed but ${deviceConfig} is missing`,
+          'node scripts/setup.mjs --harness minimaxcode --plugin --username <account> --base-url <device>');
+      }
+    } else if (await exists(userFile)) add('PASS', 'minimaxcode', `user config ${userFile}`);
     else if (await exists(projectFile)) add('PASS', 'minimaxcode', `project config ${projectFile}`);
-    else add('WARN', 'minimaxcode', 'no mcp.json found', 'node scripts/setup.mjs --harness minimaxcode --username <account> (or --project .)');
+    else add('WARN', 'minimaxcode', 'no plugin package and no mcp.json found', 'node scripts/setup.mjs --harness minimaxcode --plugin --username <account>');
   }
 }
 

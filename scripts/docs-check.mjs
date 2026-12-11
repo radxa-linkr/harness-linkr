@@ -106,6 +106,11 @@ check('every documented path exists', () => {
     'scripts/setup.mjs',
     'scripts/doctor.mjs',
     'scripts/test-all.mjs',
+    'scripts/build-minimax-plugin.mjs',
+    'scripts/minimax-plugin-smoke.mjs',
+    'scripts/sync-minimax-miniapp.mjs',
+    'minimaxcode/plugin/.minimax-plugin/plugin.json',
+    'miniapps/linkr-panel/miniapp/miniapp.json',
   ]) {
     if (!exists(relative)) throw new Error(`missing ${relative}`);
   }
@@ -300,6 +305,61 @@ check('minimaxcode/mcp.json.example parses with the mcpServers shape', () => {
   if (entry.type !== 'stdio') throw new Error(`type is ${entry.type}`);
   if (typeof entry.command !== 'string') throw new Error('command should be a string');
   if (!Array.isArray(entry.args) || !entry.args.join(' ').includes('mcp-linkr/index.js')) throw new Error('args do not launch mcp-linkr/index.js');
+});
+
+check('minimaxcode plugin package is complete', () => {
+  const manifest = jsonExample('minimaxcode/plugin/.minimax-plugin/plugin.json');
+  if (manifest.name !== 'linkr') throw new Error(`unexpected name ${manifest.name}`);
+  for (const field of ['schemaVersion', 'name', 'version', 'description', 'author', 'icon', 'category', 'exampleQueries', 'apps', 'mcpServers', 'skills', 'hooks']) {
+    if (manifest[field] === undefined) throw new Error(`manifest is missing ${field}`);
+  }
+  for (const path of [...manifest.mcpServers, ...manifest.skills, ...manifest.hooks, manifest.icon]) {
+    if (!exists(join('minimaxcode/plugin', path))) throw new Error(`missing minimaxcode/plugin/${path}`);
+  }
+  const entry = jsonExample('minimaxcode/plugin/linkr.mcp.json')?.mcpServers?.linkr;
+  if (!entry) throw new Error('no mcpServers.linkr entry');
+  if (entry.type !== 'stdio') throw new Error(`type is ${entry.type}`);
+  if (entry.command !== 'node') throw new Error('command must be node from PATH');
+  if (!Array.isArray(entry.args) || entry.args[0] !== './server/mcp-linkr/index.js') throw new Error('args must point at the bundled server');
+  if (entry.env?.LINKR_PANEL_URL !== '1') throw new Error('the package must enable the panel line');
+  if (/PASSWORD|SECRET|TOKEN/i.test(JSON.stringify(entry.env ?? {}))) throw new Error('the package must not carry a credential');
+  const hooks = jsonExample('minimaxcode/plugin/hooks/hooks.json');
+  if (JSON.stringify(hooks.modules) !== JSON.stringify(['./register.tsx'])) throw new Error('hooks.json must list exactly ./register.tsx');
+  if (!/^---\nname: linkr-control\n/.test(read('minimaxcode/plugin/skills/linkr-control/SKILL.md'))) {
+    throw new Error('the skill frontmatter name must be linkr-control');
+  }
+  const register = read('minimaxcode/plugin/hooks/register.tsx');
+  for (const needle of ["'linkr_panel'", "site: 'pane'"]) {
+    if (!register.includes(needle)) throw new Error(`register.tsx is missing ${needle}`);
+  }
+});
+
+check('minimaxcode Mini App package is complete', () => {
+  const manifest = jsonExample('miniapps/linkr-panel/.minimax-plugin/plugin.json');
+  if (manifest.name !== 'linkr-panel') throw new Error(`unexpected name ${manifest.name}`);
+  const miniapp = jsonExample('miniapps/linkr-panel/miniapp/miniapp.json');
+  if (miniapp.schemaVersion !== 1) throw new Error('miniapp.json schemaVersion must be 1');
+  if (miniapp.surface?.path !== '/panel') throw new Error('surface.path must be /panel');
+  if (!miniapp.permissions?.tool?.includes('call')) throw new Error('permissions.tool must include "call"');
+  if (miniapp.mcpEndpoints?.length) throw new Error('the panel declares no MCP endpoint of its own');
+  const pkg = jsonExample('miniapps/linkr-panel/package.json');
+  if (pkg.mcode?.miniApp !== './miniapp/miniapp.json') throw new Error('package.json must point at the Mini App manifest');
+  for (const file of ['icon.png', 'miniapp/node/server.mjs', 'miniapp/client/index.html', 'miniapp/client/app.js', 'miniapp/client/style.css', 'miniapp/client/miniapp-host.js']) {
+    if (!exists(join('miniapps/linkr-panel', file))) throw new Error(`missing miniapps/linkr-panel/${file}`);
+  }
+  const host = read('miniapps/linkr-panel/miniapp/client/miniapp-host.js');
+  if (!host.includes('__LINKR_NO_SETTINGS__')) throw new Error('the Mini App page must switch the settings form off');
+  const server = read('miniapps/linkr-panel/miniapp/node/server.mjs');
+  for (const needle of ['context.tool.call', 'context.listen', 'live.mjpeg']) {
+    if (!server.includes(needle)) throw new Error(`server.mjs is missing ${needle}`);
+  }
+});
+
+check('minimaxcode README documents the plugin and the plain MCP entry', () => {
+  const readme = read('minimaxcode/README.md');
+  for (const needle of ['--plugin', 'build-minimax-plugin.mjs', 'linkr_panel', 'mcp.json', '轻应用', 'sync-minimax-miniapp.mjs']) {
+    if (!readme.includes(needle)) throw new Error(`README is missing "${needle}"`);
+  }
 });
 
 check('docs/E2E.md links every adapter README', () => {

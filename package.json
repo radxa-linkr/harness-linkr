@@ -10,6 +10,7 @@
     "status": "node mcp-linkr/index.js --status",
     "doctor": "node scripts/doctor.mjs",
     "build:codex": "node scripts/build-codex-plugin.mjs",
+    "build:minimax": "node scripts/build-minimax-plugin.mjs",
     "sync": "node scripts/sync-core.mjs",
     "pack": "node scripts/pack-smoke.mjs"
   },

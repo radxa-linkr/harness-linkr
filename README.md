@@ -14,7 +14,7 @@ is the device protocol and the behaviour rules, not code.
 | [`codex/`](codex/) | Codex desktop / CLI | local plugin + MCP App | Live thread panel, passive viewing and explicit human takeover; the earlier CLI capture was **end-to-end through a real Codex run** — see [`docs/E2E-CODEX.md`](docs/E2E-CODEX.md) |
 | [`opencode/`](opencode/) | OpenCode | MCP server + **native 2.x plugin** | Verified with **2.2.7** (`mcp.servers.linkr`, and `opencode/plugin` as first-class tools with a local live panel and a desktop sidebar panel) and **end-to-end through a real OpenCode run** — see [`docs/E2E-OPENCODE.md`](docs/E2E-OPENCODE.md) |
 | [`mimocode/`](mimocode/) | MiMoCode | MCP server | Config + tools/list verified; model run blocked by this machine's MiMo credentials (see [`docs/E2E.md`](docs/E2E.md)) |
-| [`minimaxcode/`](minimaxcode/) | MiniMaxCode | MCP server | Config shape checked against the installed CLI (0.7.6) and its own parser; runtime needs a model (`mcode` has no `mcp list` in 0.7.6) |
+| [`minimaxcode/`](minimaxcode/) | MiniMax Code | **plugin** (MCP + Skill + side panel) + a **Mini App** panel in the right-hand panel, or a plain MCP entry | Package builds and starts on its own; the extension was validated and tested in the desktop app's extension host; the Mini App panel was published and driven against a real device |
 
 ## What every harness integration provides
 
@@ -53,6 +53,7 @@ backup of every file it changes:
 node scripts/setup.mjs --harness codex --username <device-account> --password-file ~/.linkr/password
 node scripts/setup.mjs --harness opencode --username <device-account> --project .
 node scripts/setup.mjs --harness mimocode --username <device-account> --project .
+node scripts/setup.mjs --harness minimaxcode --plugin --username <device-account>           # plugin: MCP + Skill + panel
 node scripts/setup.mjs --harness minimaxcode --username <device-account>                   # user-level ~/.minimax/mcp.json
 node scripts/setup.mjs --harness minimaxcode --username <device-account> --project .       # project .mcp.json
 node scripts/setup.mjs --harness all --username <device-account> --password-file ~/.linkr/password
@@ -107,6 +108,8 @@ harness-linkr/
 ├─ dsh-linkr/             DeepSeek Harness plugin  (lib/ = materialized copy of core/)
 ├─ mcp-linkr/             MCP stdio server (tokens, panel, settings, device lease)
 ├─ codex/ opencode/ mimocode/ minimaxcode/   per-harness config + AGENTS.md
+│                         (minimaxcode/plugin/ = the MiniMax plugin package source)
+├─ miniapps/linkr-panel/  MiniMax Code Mini App: the panel page in the right-hand panel
 ├─ scripts/               setup, doctor, test-all, sync-core, pack-smoke, docs/parity/compliance
 └─ docs/                  design notes, protocol facts, end-to-end evidence
 ```

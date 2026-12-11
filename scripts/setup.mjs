@@ -17,8 +17,8 @@
  *   an existing ~/.linkr/password     reused
  */
 
-import { spawn } from 'node:child_process';
-import { chmod, copyFile, mkdir, mkdtemp, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { execFileSync, spawn } from 'node:child_process';
+import { chmod, copyFile, cp, mkdir, mkdtemp, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -37,6 +37,7 @@ function parseArgs(argv) {
     username: '',
     passwordFile: '',
     project: '',
+    plugin: false,
     dryRun: false,
     json: false,
     help: false,
@@ -64,6 +65,9 @@ function parseArgs(argv) {
       case '--project':
         args.project = next();
         break;
+      case '--plugin':
+        args.plugin = true;
+        break;
       case '--dry-run':
         args.dryRun = true;
         break;
@@ -81,6 +85,9 @@ function parseArgs(argv) {
   if (args.harness !== '' && args.harness !== 'all' && !HARNESSES.includes(args.harness)) {
     throw new Error(`--harness must be one of ${HARNESSES.join(', ')}, or all`);
   }
+  if (args.plugin && args.harness !== 'minimaxcode') {
+    throw new Error('--plugin is only used with --harness minimaxcode');
+  }
   return args;
 }
 
@@ -96,6 +103,8 @@ function usage() {
     '  --password-file <path>  file containing the device password (one line)',
     '  --project <dir>         project-scoped config (opencode.json / mimocode.json / .mcp.json);',
     '                          defaults to cwd for OpenCode/MiMo, and to the user-level file for MiniMaxCode',
+    '  --plugin                MiniMaxCode: install the plugin package (MCP + Skill + panel)',
+    '                          instead of a plain mcp.json entry',
     '  --dry-run               print what would be written, change nothing',
     '  --json                  machine-readable result on stdout',
     '  -h, --help              this help',
@@ -324,6 +333,47 @@ async function setupMinimaxcode(args, env) {
   return { harness: 'minimaxcode', action: 'write', applied: true, configFile: written.path, backup: written.backup };
 }
 
+/**
+ * Install the MiniMax Code plugin package: the bundled MCP server, the skill and the
+ * side panel. The package carries no absolute paths and no credentials; the server
+ * reads the device login from ~/.linkr/config.json, written above.
+ */
+async function setupMinimaxPlugin(args) {
+  const source = join(ROOT, 'build', 'linkr');
+  const dataDir = process.env.MINIMAX_DATA_DIR || join(homedir(), '.minimax');
+  const target = join(dataDir, 'plugins', 'linkr');
+  execFileSync(process.execPath, [join(ROOT, 'scripts', 'build-minimax-plugin.mjs')], { stdio: 'inherit' });
+  const manifest = JSON.parse(await readFile(join(source, '.minimax-plugin', 'plugin.json'), 'utf8'));
+  if (args.dryRun) {
+    return {
+      harness: 'minimaxcode',
+      action: 'the plugin package',
+      verb: 'would install',
+      applied: false,
+      configFile: target,
+      reason: manifest.name + ' ' + manifest.version + ': MCP server, skill and panel from ' + source,
+    };
+  }
+  await mkdir(dirname(target), { recursive: true });
+  let backup = '';
+  try {
+    await stat(target);
+    // Outside plugins/, so the plugin scanner never sees the previous copy.
+    backup = join(homedir(), '.linkr', 'backups', 'minimax-linkr-' + stamp());
+    await mkdir(dirname(backup), { recursive: true, mode: 0o700 });
+    await rename(target, backup);
+  } catch {
+    /* nothing installed yet */
+  }
+  const staging = target + '.tmp-' + process.pid;
+  await rm(staging, { recursive: true, force: true });
+  await cp(source, staging, { recursive: true });
+  // Host-managed editor types are not part of an installed package.
+  await rm(join(staging, '.minimax-plugin', 'types'), { recursive: true, force: true });
+  await rename(staging, target);
+  return { harness: 'minimaxcode', action: 'the plugin package', verb: 'installed', applied: true, configFile: target, backup };
+}
+
 /* ---------------- main ---------------- */
 
 async function main() {
@@ -359,7 +409,7 @@ async function main() {
     if (target === 'codex') results.push(await setupCodex(args, env, password));
     else if (target === 'opencode') results.push(await setupOpencode(args, env));
     else if (target === 'mimocode') results.push(await setupMimocode(args, env));
-    else if (target === 'minimaxcode') results.push(await setupMinimaxcode(args, env));
+    else if (target === 'minimaxcode') results.push(args.plugin ? await setupMinimaxPlugin(args) : await setupMinimaxcode(args, env));
   }
 
   if (args.json) {
@@ -370,7 +420,7 @@ async function main() {
   process.stdout.write(`Device: ${args.baseUrl} (account ${args.username})\n`);
   process.stdout.write(`Password: ${password.file}${password.created ? ' (created, mode 0600)' : ''}\n\n`);
   for (const result of results) {
-    const verb = result.applied ? (result.action === 'run' ? 'ran' : 'wrote') : 'would';
+    const verb = result.verb ?? (result.applied ? (result.action === 'run' ? 'ran' : 'wrote') : 'would');
     process.stdout.write(`- ${result.harness}: ${verb} ${result.action} ${result.configFile ?? ''}\n`);
     if (result.reason) process.stdout.write(`    ${result.reason}\n`);
     if (result.preview) process.stdout.write(`${result.preview.replace(/^/gm, '    ')}\n`);
@@ -384,7 +434,7 @@ async function main() {
       '  opencode --standalone debug config   # OpenCode 2.x: look for mcp.servers.linkr',
       '  opencode mcp list       # OpenCode 1.x only: expect linkr connected (inside the project)',
       '  mimo mcp list           # expect linkr connected (run inside the project)',
-      '  mcode mcp list --human  # MiniMaxCode',
+      '  mcode mcp list --human  # MiniMaxCode (plugin: the band above the message box shows Linkr)',
       '',
       'Then check the device:  node mcp-linkr/index.js --status  (with the LINKR_* env)',
     ].join('\n'),
